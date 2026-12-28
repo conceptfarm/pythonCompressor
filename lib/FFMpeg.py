@@ -109,33 +109,31 @@ class FFMpegSettings():
 			tuple: tuple of image sequence string and shot from name string
 		"""		
 		# collect all the file names with a number at the end
-		frameFileNames = []
-		for name in glob.glob(self.framesDirPath + '/*[0-9].' + self.frameExt):
-			fFileName = os.path.basename(name)
-			frameFileNames.append(fFileName)
-		
-		# this is how we find where numbers change in all the files, 
-		# this way we know what range of frames there is
-		diffMarkers = []
-		for x in range(0, (len(frameFileNames) - 1)) :
-			diffMarkers = diffMarkers + [i for i, (left, right) in enumerate(zip(frameFileNames[x],frameFileNames[x+1])) if left != right]
-		
-		#make the list unique
-		decimalChangeList = sorted(list(set(diffMarkers)))
-		
-		# This is the number of the highest changing decimal places 
-		# ie. for 0000 to 0010 is 2 
-		# for 0000 to 0100 is 3
-		# for 0000 to 1000 is 4
-		decimalChange = len(decimalChangeList)
-		
-		# Character position in file name of the lowest number usually 0
-		# decimalChangeList[-1] + 1
-			
-		# Slice off only the decimal change parts of the file name
-		# Convert to int
-		firstFrameNumber: int = int((frameFileNames[0])[decimalChangeList[0]:decimalChangeList[-1]+1])
-		lastFrameNumber: int = int((frameFileNames[len(frameFileNames)-1])[decimalChangeList[0]:decimalChangeList[-1]+1])
+		frameFileNames = sorted(
+			os.path.basename(name)
+			for name in glob.glob(self.framesDirPath + '/*[0-9].' + self.frameExt)
+		)
+		if not frameFileNames:
+			self.callbacks.setlog('ERROR: No numbered frame files found')
+			return (None, None)
+
+		pattern = re.compile(r'^(.*?)(\d+)\.' + re.escape(self.frameExt) + r'$', re.IGNORECASE)
+		parsed = []
+		for fname in frameFileNames:
+			match = pattern.match(fname)
+			if match:
+				parsed.append((match.group(1), match.group(2)))
+
+		if not parsed:
+			self.callbacks.setlog('ERROR: Could not parse frame numbers from file names')
+			return (None, None)
+
+		prefix = parsed[0][0]
+		frameNumbers = sorted(int(num) for _, num in parsed)
+		padWidth = len(parsed[0][1])
+
+		firstFrameNumber: int = frameNumbers[0]
+		lastFrameNumber: int = frameNumbers[-1]
 		self.frameStart = firstFrameNumber
 
 		self.callbacks.setlog(f'INFO: Frame range: {firstFrameNumber} - {lastFrameNumber} Total: {(lastFrameNumber-firstFrameNumber+1)}')
@@ -149,13 +147,13 @@ class FFMpegSettings():
 			self.callbacks.setlog(f'ERROR: Not enough frame files for the range specified, check for missing files')
 			return (None,None)
 
-		# implement here how to get the shot
-		# if by file then get the first file in fFileName
-		# remove trailing numbers
-		shotName = ( re.split("[_.]", frameFileNames[0][:decimalChangeList[0]]) )[0]
-				
-		# Convert filename of the first frame to ffmpeg image sequence format Image_0000.jpg -> Image_0%03d.jpg
-		imgSeqFileName = frameFileNames[0][:decimalChangeList[0]] + "%0" + str(decimalChange) + "d." + self.frameExt
+		# Derive shot name from the full prefix before the frame sequence number,
+		# stripping only trailing separator characters (e.g. "name_a_." -> "name_a").
+		shotName = prefix.rstrip('_.- ') or os.path.splitext(frameFileNames[0])[0]
+
+		# Convert filename of the first frame to ffmpeg image sequence format:
+		# e.g. name_a_.0000.ext -> name_a_.%04d.ext
+		imgSeqFileName = f'{prefix}%0{padWidth}d.{self.frameExt}'
 		self.callbacks.setlog(f'INFO: FFMpeg input file name variable {imgSeqFileName}')
 		imgSeqFilePath = os.path.join(self.framesDirPath, imgSeqFileName)
 		self.callbacks.setlog(f'INFO: FFMpeg input file path variable {imgSeqFilePath}')
